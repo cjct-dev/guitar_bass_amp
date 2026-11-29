@@ -20,9 +20,14 @@ use guitar_bass_amp::tuner::{TunerShared, TunerThread};
 #[command(version, about)]
 struct Args {
     /// Buffer size in frames requested from PipeWire/JACK. Smaller = lower
-    /// latency; raise it (128, 256) if you hear crackles.
-    #[arg(short, long, default_value_t = 64)]
+    /// latency. 128 (~6.7 ms round trip) is glitch-free with the Rocksmith
+    /// adapter; 64 halves the latency but its USB timing causes crackles.
+    #[arg(short, long, default_value_t = 128)]
     buffer: u32,
+
+    /// Start with the output muted (press m to unmute).
+    #[arg(long)]
+    mute: bool,
 
     /// Capture port to use (case-insensitive substring). Default: the
     /// Rocksmith adapter, else the first physical input.
@@ -55,6 +60,7 @@ struct Args {
     list_presets: bool,
 
     /// Run without the TUI for N seconds, printing status (diagnostics).
+    /// Output is muted in this mode.
     #[arg(long, value_name = "SECONDS")]
     headless: Option<f32>,
 }
@@ -111,6 +117,10 @@ fn main() -> Result<()> {
         bank.get(i).unwrap().apply(&shared);
         (Some(i), false)
     };
+
+    if args.mute || args.headless.is_some() {
+        shared.mute.store(true, Relaxed);
+    }
 
     let (tx, rx) = rtrb::RingBuffer::new(48_000);
     let opts = AudioOptions { buffer: args.buffer, input: args.input.clone(), output: args.output.clone(), connect: !args.no_connect, ir: args.ir.clone() };
@@ -172,6 +182,7 @@ fn main() -> Result<()> {
 }
 
 fn run_headless(shared: &Shared, tuner: &TunerShared, audio: &Audio, secs: f32, warnings: &[String]) {
+    println!("(headless diagnostics: output muted)");
     println!("input : {}", audio.input_source.as_deref().unwrap_or("(none)"));
     println!("output: {}", if audio.outputs.is_empty() { "(none)".into() } else { audio.outputs.join(", ") });
     for w in warnings {

@@ -6,7 +6,7 @@ wired headphones, and play through a chain of 14 effects with an accurate
 built-in tuner.
 
 ```
- ♪ GUITAR/BASS AMP   Preset: Classic Rock   48.0 kHz · 64 frames (1.3 ms) · latency 3.7 ms · DSP 3% · xruns 0
+ ♪ GUITAR/BASS AMP   Preset: Classic Rock   48.0 kHz · 128 frames (2.7 ms) · latency 6.7 ms · DSP 3% · xruns 0
 ╭ Signal chain ──────────────────╮╭ Amp [ON] ──────────────────────────────────────────────────────╮
 │  IN  Input           +6.0 dB   ││  Model       Clean [Crunch] Lead  Metal  Bass                  │
 │  ●  1 Noise Gate       open    ││▶ Gain       ██████████████████████████              6.5        │
@@ -17,8 +17,8 @@ built-in tuner.
 
 ## Features
 
-- **~4 ms round-trip latency** (64-frame buffer at 48 kHz through PipeWire's
-  JACK API). The DSP is entirely zero-latency IIR filtering. Even the 4x
+- **~6.7 ms round-trip latency** (128-frame buffer at 48 kHz through PipeWire's
+  JACK API; `--buffer 64` gives ~4 ms if your interface keeps up). The DSP is entirely zero-latency IIR filtering. Even the 4x
   oversampling around distortion uses low-delay IIR filters instead of
   linear-phase FIR.
 - **Real-time safe audio thread**: no allocations, locks or syscalls. The UI
@@ -59,11 +59,13 @@ Useful options:
 
 ```
 guitar_bass_amp --preset "Punk Rock"    # start with a preset
-guitar_bass_amp --buffer 128            # bigger buffer if you hear crackles
+guitar_bass_amp --buffer 64             # lower latency (may crackle on USB 1.1 interfaces)
+guitar_bass_amp --buffer 256            # bigger buffer if you still hear crackles
 guitar_bass_amp --list-ports            # see inputs/outputs
 guitar_bass_amp --input rocksmith --output "Analog Stereo"
 guitar_bass_amp --ir ~/irs/v30.wav      # load a cab IR, pick "User IR" in Cabinet
-guitar_bass_amp --headless 5            # no UI: print latency/levels/tuner
+guitar_bass_amp --headless 5            # no UI, muted: print latency/levels/tuner/xruns
+guitar_bass_amp --mute                  # start muted
 ```
 
 ## Keys
@@ -102,9 +104,14 @@ guitar_bass_amp --headless 5            # no UI: print latency/levels/tuner
   mixer (PipeWire remembers mute per device). The app detects this and shows
   `INPUT MUTED`; press `U`, or run
   `pactl set-source-mute alsa_input.usb-Hercules_Rocksmith_USB_Guitar_Adapter-00.mono-fallback 0`.
-- **Crackles / rising xrun count**: use `--buffer 128` (2.7 ms per buffer,
-  still very playable). Make sure `rtkit` is running so the audio thread gets
-  real-time priority (`systemctl status rtkit-daemon`).
+- **Crackles / rising xrun count**: an xrun is a missed audio deadline and
+  sounds like a click. The default 128-frame buffer is glitch-free with the
+  Rocksmith adapter. At 64 frames it misses a deadline every ~8 s, because
+  it is a USB 1.1 device delivering audio in 1 ms (48-sample) packets that
+  don't line up with 64-frame cycles. If you still get clicks, try
+  `--buffer 256`, and make sure `rtkit` is running so the audio thread gets
+  real-time priority (`systemctl status rtkit-daemon`). `pw-top` shows
+  per-device error (ERR) counts.
 - **Latency higher than expected**: the header shows the real round-trip
   latency reported by the audio server. Another app may be forcing a large
   quantum; check with `pw-top`.
