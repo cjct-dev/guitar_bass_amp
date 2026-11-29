@@ -137,3 +137,7 @@ Layout:
 - `src/audio.rs`: JACK/PipeWire client and auto-connection
 - `src/ui/`: ratatui TUI
 - `src/presets.rs`: factory presets, user presets, session persistence
+
+## License
+
+MIT; see [LICENSE](LICENSE).
