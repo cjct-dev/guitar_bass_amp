@@ -8,7 +8,6 @@ license = "MIT"
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6", features = ["derive"] }
-crossterm = "0.29"
 dirs = "7"
 hound = "3.5"
 jack = "0.14"

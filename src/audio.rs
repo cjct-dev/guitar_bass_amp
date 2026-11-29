@@ -23,6 +23,8 @@ pub struct AudioOptions {
     pub input: Option<String>,
     pub output: Option<String>,
     pub connect: bool,
+    /// Cabinet impulse response WAV to load at the host sample rate.
+    pub ir: Option<std::path::PathBuf>,
 }
 
 struct Processor {
@@ -88,6 +90,8 @@ pub struct Audio {
     pub sample_rate: u32,
     pub input_source: Option<String>,
     pub outputs: Vec<String>,
+    /// Result of loading the impulse response, if one was requested.
+    pub ir_status: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -193,10 +197,43 @@ fn default_sink_hint() -> Option<String> {
     sink["description"].as_str().map(str::to_string).or(Some(def_name))
 }
 
+/// If the PipeWire/Pulse source behind a JACK capture port is muted in the
+/// system mixer, return its source name (JACK then delivers pure silence).
+pub fn muted_system_source(jack_port: &str) -> Option<String> {
+    let device = jack_port.split(':').next()?;
+    let out = std::process::Command::new("pactl").args(["--format=json", "list", "sources"]).output().ok()?;
+    let sources: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    sources
+        .as_array()?
+        .iter()
+        .find(|s| s["description"].as_str() == Some(device) && s["mute"].as_bool() == Some(true))
+        .and_then(|s| s["name"].as_str().map(str::to_string))
+}
+
+/// Unmute a PipeWire/Pulse source in the system mixer.
+pub fn unmute_system_source(name: &str) -> Result<()> {
+    let st = std::process::Command::new("pactl").args(["set-source-mute", name, "0"]).status()?;
+    anyhow::ensure!(st.success(), "pactl failed");
+    Ok(())
+}
+
 impl Audio {
-    pub fn start(shared: Arc<Shared>, engine_ctx: &crate::effects::EffectContext, tuner_tx: rtrb::Producer<f32>, opts: &AudioOptions) -> Result<Self> {
+    pub fn start(shared: Arc<Shared>, tuner_tx: rtrb::Producer<f32>, opts: &AudioOptions) -> Result<Self> {
         let client = open_client(CLIENT_NAME)?;
         let sample_rate = client.sample_rate() as u32;
+
+        let mut engine_ctx = crate::effects::EffectContext::default();
+        let mut ir_status = None;
+        if let Some(path) = &opts.ir {
+            // 2048 taps (~43 ms) keeps zero-latency direct convolution cheap.
+            match crate::effects::cab::load_ir(path, sample_rate as f32, 2048) {
+                Ok(ir) => {
+                    ir_status = Some(format!("Loaded IR {} ({} taps)", path.display(), ir.len()));
+                    engine_ctx.ir = Some(Arc::new(ir));
+                }
+                Err(e) => ir_status = Some(format!("Could not load IR {}: {e}", path.display())),
+            }
+        }
         shared.sample_rate.store(sample_rate, Relaxed);
         shared.buffer_size.store(client.buffer_size(), Relaxed);
 
@@ -208,7 +245,7 @@ impl Audio {
         let in_name = inp.name()?;
         let out_names = [out_l.name()?, out_r.name()?];
 
-        let engine = Engine::new(sample_rate as f32, shared.clone(), engine_ctx, Some(tuner_tx));
+        let engine = Engine::new(sample_rate as f32, shared.clone(), &engine_ctx, Some(tuner_tx));
         let processor = Processor { inp, out_l, out_r, engine, shared: shared.clone(), sr: sample_rate as f32 };
         let active = client
             .activate_async(Notifier { shared: shared.clone() }, processor)
@@ -245,7 +282,7 @@ impl Audio {
             }
         }
 
-        Ok(Self { client: Some(active), in_port, out_port, sample_rate, input_source, outputs })
+        Ok(Self { client: Some(active), in_port, out_port, sample_rate, input_source, outputs, ir_status })
     }
 
     pub fn latency(&self) -> LatencyInfo {

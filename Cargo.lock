@@ -573,7 +573,6 @@ dependencies = [
  "anyhow",
  "assert_no_alloc",
  "clap",
- "crossterm",
  "dirs",
  "hound",
  "jack",
